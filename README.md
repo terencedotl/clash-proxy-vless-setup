@@ -73,6 +73,7 @@ Notes:
 - Generated runtime values are written back to `server/config/setup.conf` after a successful install.
 - `PUBLIC_IPV6=AUTO_DETECT` publishes an additional IPv6 REALITY node and IPv6 subscription URLs when the VPS has a globally routable IPv6 address. Set it to an explicit address when automatic detection is unavailable.
 - REALITY listeners explicitly accept the client version advertised by Mihomo (`1.8.2`). Generated nodes enable `reality-opts.support-x25519mlkem768`; use a Mihomo build that supports this option. These settings have been verified with Xray 26.10.31 and Mihomo 1.19.32.
+- The REALITY TCP listener enables TCP keepalive after 90 seconds of inactivity, with a 30-second probe interval, to help release connections whose peers are no longer reachable.
 - Keep UUIDs, REALITY keys, short IDs, tokens, private IPs, and subscription URLs out of commits and public messages.
 
 Run the installer with root privileges:

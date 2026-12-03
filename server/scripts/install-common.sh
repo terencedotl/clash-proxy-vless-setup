@@ -333,7 +333,9 @@ configure_xray() {
           "shortIds": ["${reality_short_id}"]
         },
         "sockopt": {
-          "tcpFastOpen": true
+          "tcpFastOpen": true,
+          "tcpKeepAliveIdle": 90,
+          "tcpKeepAliveInterval": 30
         }
       }
     }
