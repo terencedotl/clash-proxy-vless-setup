@@ -153,7 +153,11 @@ for profile in "${subscription_file}" \
         dianping.com dpfile.com meituan.com meituan.net sankuai.com \
         amap.com autonavi.com gaode.com oray.com oray.net orayimg.com \
         uuyc.163.com netease.com todesk.com todesk.cn dingtalk.com feishu.cn \
-        feishucdn.com wps.cn kdocs.cn qq.com qpic.cn baidupcs.com alipan.com \
+        feishucdn.com fei-shu.cn feishu-3rd-party-services.com feishukacdn.com \
+        feishuoffice.cn feishuoffice.com feishuhuiyi.cn feishuhuiyi.com \
+        feishumeetings.cn feishuvc.cn getfeishu.cn getfeishu.com lackvc.cn \
+        larkoffice.com larkofficecdn.com larkofficeimg.com larkofficepkg.com \
+        securityfeishu.cn securityfs.cn wps.cn kdocs.cn qq.com qpic.cn baidupcs.com alipan.com \
         quark.cn xunlei.com jianguoyun.com 115.com jd.com pddpic.com ele.me \
         didichuxing.com ctrip.com qunar.com iqiyi.com youku.com kuaishou.com \
         kugou.com kuwo.cn lkcoffee.com luckincoffeecdn.com yyds.co \
