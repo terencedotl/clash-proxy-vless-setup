@@ -11,7 +11,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from prepare_original import COLLECTOR_PORT, HEALTH_V4_PORT, HEALTH_V6_PORT, MONITORED_PORT, build_configs, reality_public_key, verified_source_hash
+from prepare_original import (
+    COLLECTOR_PORT, GOOGLE_IPV4_OUTBOUND, HEALTH_V4_PORT, HEALTH_V6_PORT, IPV4_COLLECTOR_PORT,
+    MONITORED_PORT, build_configs, reality_public_key, verified_source_hash,
+)
 
 
 class PrepareOriginalTests(unittest.TestCase):
@@ -40,6 +43,41 @@ class PrepareOriginalTests(unittest.TestCase):
         """Stop rather than guessing how to copy another deployment shape."""
         self.original["inbounds"][0]["port"] = 444
         with self.assertRaises(ValueError):
+            build_configs(self.original)
+
+    @patch("prepare_original.reality_public_key", return_value="synthetic-public")
+    def test_shadow_keeps_the_google_egress_policy(self, _derive):
+        """Route the original domain through the IPv4 collector listener."""
+        self.original["outbounds"].insert(1, copy.deepcopy(GOOGLE_IPV4_OUTBOUND))
+        self.original["inbounds"][0]["sniffing"] = {"enabled": True, "routeOnly": True}
+        self.original["routing"] = {
+            "domainStrategy": "AsIs",
+            "rules": [{"type": "field", "domain": ["full:gemini.google.com"], "outboundTag": "google-ipv4"}],
+        }
+        before = copy.deepcopy(self.original)
+        server, _ = build_configs(self.original)
+        self.assertEqual(self.original, before)
+        self.assertEqual(server["routing"], before["routing"])
+        self.assertEqual(server["inbounds"][0]["sniffing"], before["inbounds"][0]["sniffing"])
+        self.assertEqual(server["outbounds"][1], {
+            "protocol": "socks",
+            "tag": "google-ipv4",
+            "settings": {"address": "127.0.0.1", "port": IPV4_COLLECTOR_PORT},
+        })
+
+    def test_reject_outbounds_that_cannot_be_monitored(self):
+        """Reject arbitrary forwarding, unknown DNS policies, and duplicate tags."""
+        for outbound in (
+            {"protocol": "socks"},
+            {"protocol": "freedom", "tag": "another-direct"},
+            {**GOOGLE_IPV4_OUTBOUND, "tag": "another-ipv4"},
+        ):
+            with self.subTest(outbound=outbound):
+                self.original["outbounds"][1:] = [outbound]
+                with self.assertRaisesRegex(ValueError, "unsupported outbounds"):
+                    build_configs(self.original)
+        self.original["outbounds"][1:] = [GOOGLE_IPV4_OUTBOUND, GOOGLE_IPV4_OUTBOUND]
+        with self.assertRaisesRegex(ValueError, "duplicate outbound tags"):
             build_configs(self.original)
 
     @patch("prepare_original.reality_public_key", return_value="synthetic-public")

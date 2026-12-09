@@ -5,9 +5,10 @@ import socket
 import threading
 import time
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from collector import read_exact
-from collector_async import SocksServer
+from collector_async import SocksServer, destination_family
 from test_collector import CollectorTests, TestCounters, negotiate
 
 
@@ -44,6 +45,23 @@ class AsyncCollectorTests(CollectorTests):
         self.loop.call_soon_threadsafe(self.loop.stop)
         self.thread.join(timeout=5)
         self.loop.close()
+
+    def test_ipv4_listener_limits_tcp_and_udp_dns(self):
+        """Forward and account for named TCP and UDP destinations using IPv4."""
+        self.handler.ipv4_port = self.proxy.server_address[1]
+        for forward in (super().test_tcp_short_connections_are_counted, super().test_udp_domain_is_counted):
+            with self.subTest(forward=forward.__name__):
+                self.counters.values.clear()
+                with patch.object(self.loop, "getaddrinfo", wraps=self.loop.getaddrinfo) as lookup:
+                    forward()
+                families = {call.kwargs["family"] for call in lookup.call_args_list if call.args[0] == "localhost"}
+                self.assertEqual(families, {socket.AF_INET})
+
+    def test_egress_policy_preserves_ip_literals(self):
+        """Keep explicit IP destinations and the default DNS policy available."""
+        self.assertEqual(destination_family("2001:db8::1", True), socket.AF_UNSPEC)
+        self.assertEqual(destination_family("192.0.2.1", True), socket.AF_UNSPEC)
+        self.assertEqual(destination_family("gemini.google.com", False), socket.AF_UNSPEC)
 
     def test_three_hundred_simultaneous_connections(self):
         """Keep 300 streams active and count each byte in both directions."""

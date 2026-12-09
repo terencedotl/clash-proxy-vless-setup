@@ -61,6 +61,24 @@ def health_destination(host, port, health_port):
         return False
 
 
+def destination_family(host, ipv4_only):
+    """Choose a DNS address family while preserving explicit IP destinations.
+
+    Args:
+        host: Requested address or domain name.
+        ipv4_only: Whether DNS lookups must return IPv4 addresses.
+
+    Returns:
+        The socket address family for the connection.
+    """
+    if ipv4_only:
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            return socket.AF_INET
+    return socket.AF_UNSPEC
+
+
 class RemoteDatagram(asyncio.DatagramProtocol):
     """Associate a UDP destination socket with its original domain."""
 
@@ -107,17 +125,19 @@ class RemoteDatagram(asyncio.DatagramProtocol):
 class UDPAssociation(asyncio.DatagramProtocol):
     """Forward one SOCKS UDP association using per-destination sockets."""
 
-    def __init__(self, client_ip, counters, health_port):
+    def __init__(self, client_ip, counters, health_port, ipv4_only=False):
         """Initialize a bounded association.
 
         Args:
             client_ip: Address of the SOCKS control connection.
             counters: Shared traffic accumulator.
             health_port: Reserved local health port, or None.
+            ipv4_only: Whether to use IPv4 for destination DNS lookups.
         """
         self.client_ip = client_ip
         self.counters = counters
         self.health_port = health_port
+        self.ipv4_only = ipv4_only
         self.client_address = None
         self.transport = None
         self.targets = {}
@@ -162,7 +182,8 @@ class UDPAssociation(asyncio.DatagramProtocol):
         """
         loop = asyncio.get_running_loop()
         transport, protocol = await loop.create_datagram_endpoint(
-            lambda: RemoteDatagram(self, host, port), remote_addr=(host, port)
+            lambda: RemoteDatagram(self, host, port), remote_addr=(host, port),
+            family=destination_family(host, self.ipv4_only),
         )
         return transport, protocol
 
@@ -225,15 +246,17 @@ class UDPAssociation(asyncio.DatagramProtocol):
 class SocksServer:
     """Accept authenticated Xray's loopback SOCKS connections."""
 
-    def __init__(self, counters, health_port=None):
+    def __init__(self, counters, health_port=None, ipv4_port=None):
         """Initialize the forwarding server.
 
         Args:
             counters: Shared traffic accumulator.
             health_port: Reserved local health port, or None.
+            ipv4_port: Loopback SOCKS port for the IPv4 DNS policy, or None.
         """
         self.counters = counters
         self.health_port = health_port
+        self.ipv4_port = ipv4_port
         self.connections = 0
         self.tasks = set()
 
@@ -282,15 +305,16 @@ class SocksServer:
         if version != 5 or reserved:
             raise ValueError("Invalid SOCKS request")
         host, port = await asyncio.wait_for(read_address(reader, atyp), HANDSHAKE_SECONDS)
+        ipv4_only = writer.get_extra_info("sockname")[1] == self.ipv4_port
         if command == 1:
-            await self.connect(reader, writer, host, port)
+            await self.connect(reader, writer, host, port, ipv4_only)
         elif command == 3:
-            await self.udp_associate(reader, writer)
+            await self.udp_associate(reader, writer, ipv4_only)
         else:
             writer.write(b"\x05\x07\x00\x01\0\0\0\0\0\0")
             await writer.drain()
 
-    async def connect(self, reader, writer, host, port):
+    async def connect(self, reader, writer, host, port, ipv4_only):
         """Relay a TCP stream while counting successfully forwarded data.
 
         Args:
@@ -298,10 +322,14 @@ class SocksServer:
             writer: Client stream writer.
             host: Requested destination.
             port: Requested destination port.
+            ipv4_only: Whether to restrict destination DNS lookups to IPv4.
         """
         try:
             remote_reader, remote_writer = await asyncio.wait_for(
-                asyncio.open_connection(host, port, happy_eyeballs_delay=0.25), HANDSHAKE_SECONDS
+                asyncio.open_connection(
+                    host, port, family=destination_family(host, ipv4_only), happy_eyeballs_delay=0.25
+                ),
+                HANDSHAKE_SECONDS,
             )
         except (OSError, asyncio.TimeoutError):
             writer.write(b"\x05\x05\x00\x01\0\0\0\0\0\0")
@@ -352,17 +380,18 @@ class SocksServer:
             with contextlib.suppress(OSError, asyncio.CancelledError):
                 await remote_writer.wait_closed()
 
-    async def udp_associate(self, reader, writer):
+    async def udp_associate(self, reader, writer, ipv4_only):
         """Keep a SOCKS UDP relay alive while its control stream is open.
 
         Args:
             reader: Client control stream reader.
             writer: Client control stream writer.
+            ipv4_only: Whether to restrict destination DNS lookups to IPv4.
         """
         peer = writer.get_extra_info("peername")
         loop = asyncio.get_running_loop()
         transport, association = await loop.create_datagram_endpoint(
-            lambda: UDPAssociation(peer[0], self.counters, self.health_port),
+            lambda: UDPAssociation(peer[0], self.counters, self.health_port, ipv4_only),
             local_addr=("127.0.0.1", 0),
         )
         reaper = asyncio.create_task(association.reap())
@@ -378,7 +407,7 @@ class SocksServer:
             await association.close()
 
 
-async def serve(database, port, source, health_port):
+async def serve(database, port, source, health_port, ipv4_port=None):
     """Run the loopback-only asynchronous collector until stopped.
 
     Args:
@@ -386,23 +415,30 @@ async def serve(database, port, source, health_port):
         port: Loopback SOCKS port.
         source: Original or isolated preview node.
         health_port: Reserved health endpoint port, or None.
+        ipv4_port: Optional loopback port for the IPv4 DNS policy.
     """
     counters = Counters(database, source)
     counters.thread.start()
-    handler = SocksServer(counters, health_port)
-    server = await asyncio.start_server(handler.handle, "127.0.0.1", port, backlog=256)
+    handler = SocksServer(counters, health_port, ipv4_port)
+    servers = []
+    ports = (port,) if ipv4_port is None else (port, ipv4_port)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
     try:
+        for listen_port in ports:
+            servers.append(await asyncio.start_server(handler.handle, "127.0.0.1", listen_port, backlog=256))
         await stop.wait()
     finally:
-        server.close()
-        for task in list(handler.tasks):
+        for server in servers:
+            server.close()
+        tasks = list(handler.tasks)
+        for task in tasks:
             task.cancel()
-        await asyncio.gather(*list(handler.tasks), return_exceptions=True)
-        await server.wait_closed()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        for server in servers:
+            await server.wait_closed()
         counters.stop_event.set()
         await asyncio.to_thread(counters.thread.join, 15)
 
@@ -412,11 +448,12 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--database", type=Path, required=True)
     parser.add_argument("--port", type=int, required=True)
+    parser.add_argument("--ipv4-port", type=int)
     parser.add_argument("--source", choices=(SOURCE_PREVIEW, SOURCE_ORIGINAL), default=SOURCE_ORIGINAL)
     parser.add_argument("--health-port", type=int)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
-    asyncio.run(serve(args.database, args.port, args.source, args.health_port))
+    asyncio.run(serve(args.database, args.port, args.source, args.health_port, args.ipv4_port))
 
 
 if __name__ == "__main__":

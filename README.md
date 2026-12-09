@@ -97,6 +97,8 @@ To install the optional dashboard on a supported Debian-family VPS, follow the [
 
 All URLs reuse `SUB_TOKEN`. Keep them private. Every subscription contains both IPv4 and IPv6 nodes when IPv6 publishing is enabled. The address family of the subscription URL selects how the client fetches the file.
 
+The IPv4 and IPv6 nodes select how the client connects to the VPS. Xray preserves explicit destination IP addresses and uses IPv4 DNS results for the configured Gemini and Antigravity hostnames. Other domain destinations use the default outbound.
+
 The subscription service accepts a single `.yaml` filename below `/<private-token>/` for the full subscription. The older `/<private-token>.yaml` URL and the exact provider URL also work. The homepage, `/index.html`, token directories, unknown tokens, and other files return HTTP 404. Custom tokens may contain only letters, digits, dots, underscores, or hyphens.
 
 Subscription URLs are printed in the installer's terminal output, not on a public webpage. Keep that output out of public CI/CD logs. Closing the homepage does not revoke credentials already downloaded; rotating `SUB_TOKEN` revokes old download links, while rotating `XRAY_UUID` also requires updating installed clients.

@@ -9,11 +9,10 @@ import socket
 import subprocess
 
 import gate_setup
-from prepare_original import build_configs
+from prepare_original import GOOGLE_IPV4_OUTBOUND, IPV4_COLLECTOR_PORT, build_configs
 
 HTTPS_PORT = 9443
 RESERVED_PORTS = (32854, 32855, 32856, 32857, 32858, HTTPS_PORT)
-SUPPORTED_OUTBOUNDS = frozenset(("freedom", "blackhole"))
 EXPECTED_CADDY_IMPORT = "import /etc/caddy/Caddyfile.d/*.caddyfile"
 
 
@@ -38,11 +37,6 @@ def validate_original(config):
     Args:
         config: Existing Xray configuration object.
     """
-    outbounds = config.get("outbounds", [])
-    if any(item.get("protocol") not in SUPPORTED_OUTBOUNDS for item in outbounds):
-        raise ValueError("The existing Xray configuration has unsupported outbounds")
-    if sum(item.get("protocol") == "freedom" for item in outbounds) != 1:
-        raise ValueError("The existing Xray configuration requires exactly one direct outbound")
     build_configs(config)
 
 
@@ -58,19 +52,29 @@ def verify_dns(hostname, address):
         raise ValueError("The dashboard hostname does not resolve only to the configured VPS")
 
 
-def verify_ports():
-    """Reject conflicts with the dashboard or collector listeners."""
+def verify_ports(ipv4_collector=False):
+    """Reject conflicts with the dashboard or collector listeners.
+
+    Args:
+        ipv4_collector: Whether the shadow requires the IPv4 policy listener.
+    """
+    endpoints = [
+        (family, host, port)
+        for port in RESERVED_PORTS
+        for family, host in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::"))
+    ]
+    if ipv4_collector:
+        endpoints.append((socket.AF_INET, "127.0.0.1", IPV4_COLLECTOR_PORT))
     sockets = []
     try:
-        for port in RESERVED_PORTS:
-            for family, host in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
-                listener = socket.socket(family, socket.SOCK_STREAM)
-                sockets.append(listener)
-                listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                if family == socket.AF_INET6:
-                    listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-                listener.bind((host, port))
-                listener.listen(1)
+        for family, host, port in endpoints:
+            listener = socket.socket(family, socket.SOCK_STREAM)
+            sockets.append(listener)
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if family == socket.AF_INET6:
+                listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            listener.bind((host, port))
+            listener.listen(1)
     finally:
         for listener in sockets:
             listener.close()
@@ -94,7 +98,7 @@ def preflight(source, address, caddyfile):
         raise ValueError("The existing Caddy configuration does not import the expected site directory")
     hostname = dashboard_hostname(address)
     verify_dns(hostname, address)
-    verify_ports()
+    verify_ports(ipv4_collector=GOOGLE_IPV4_OUTBOUND in config.get("outbounds", []))
     return hostname
 
 

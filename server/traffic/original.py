@@ -1,5 +1,6 @@
 """Supervise an isolated original-node shadow without changing network routing."""
 
+import json
 import os
 from pathlib import Path
 import signal
@@ -8,7 +9,7 @@ import sys
 import time
 
 from dashboard.constants import SOURCE_ORIGINAL
-from prepare_original import COLLECTOR_PORT, HEALTH_TARGET_PORT, XRAY
+from prepare_original import COLLECTOR_PORT, HEALTH_TARGET_PORT, IPV4_COLLECTOR_PORT, XRAY
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = Path(os.environ["TRAFFIC_DATA_DIR"]).resolve()
@@ -22,8 +23,19 @@ def main():
     client = CONFIG_DIR / "original-client.json"
     if not all(path.is_file() for path in (database, server, client)):
         raise RuntimeError("Original-node shadow files are missing")
+    collector = [
+        sys.executable, str(ROOT / "collector_async.py"), "--database", str(database),
+        "--port", str(COLLECTOR_PORT), "--source", SOURCE_ORIGINAL,
+        "--health-port", str(HEALTH_TARGET_PORT),
+    ]
+    outbounds = json.loads(server.read_text()).get("outbounds", [])
+    if any(
+        outbound.get("protocol") == "socks" and outbound.get("settings", {}).get("port") == IPV4_COLLECTOR_PORT
+        for outbound in outbounds
+    ):
+        collector.extend(("--ipv4-port", str(IPV4_COLLECTOR_PORT)))
     commands = [
-        [sys.executable, str(ROOT / "collector_async.py"), "--database", str(database), "--port", str(COLLECTOR_PORT), "--source", SOURCE_ORIGINAL, "--health-port", str(HEALTH_TARGET_PORT)],
+        collector,
         [XRAY, "run", "-c", str(server)],
         [XRAY, "run", "-c", str(client)],
     ]

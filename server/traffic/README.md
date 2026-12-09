@@ -62,6 +62,8 @@ Installation does not restart Xray or replace its configuration, and Caddy is re
 
 The watchdog also falls back when the original Xray configuration or the verified firewall policy changes. Review the collector and watchdog status after changing either; a changed configuration is not automatically copied into the collector.
 
+If Xray is configured with the Google IPv4 outbound, the installer also checks loopback port 32859. The shadow uses that listener for IPv4 DNS resolution and retains the original domain for accounting. Explicit destination IPs keep their address family. Port 32859 is for local forwarding only.
+
 The collector counts successfully forwarded application bytes, excluding protocol overhead. IP-only destinations appear as `Unknown`; traffic on a connection is attributed to the destination supplied to the proxy. The values do not represent VPS billing totals. The original Xray journal supplies domain access counts without byte counts.
 
 ## Email and checks

@@ -30,14 +30,17 @@ class DeploymentChecks(unittest.TestCase):
         with patch.object(deployment, "RESERVED_PORTS", (port,)):
             deployment.verify_ports()
 
-    @patch("deployment.build_configs")
-    def test_refuse_outbounds_that_skip_the_collector(self, build):
-        """Accept one direct outbound and reject other forwarding paths."""
-        deployment.validate_original({"outbounds": [{"protocol": "freedom"}, {"protocol": "blackhole"}]})
-        build.assert_called_once()
-        for outbounds in ([{"protocol": "freedom"}, {"protocol": "socks"}], [{"protocol": "freedom"}, {"protocol": "freedom"}]):
-            with self.assertRaises(ValueError):
-                deployment.validate_original({"outbounds": outbounds})
+    def test_ipv4_collector_port_is_only_required_for_the_ipv4_policy(self):
+        """Check the extra loopback port for configurations that use it."""
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            with patch.object(deployment, "RESERVED_PORTS", ()), patch.object(
+                deployment, "IPV4_COLLECTOR_PORT", listener.getsockname()[1]
+            ):
+                deployment.verify_ports()
+                with self.assertRaises(OSError):
+                    deployment.verify_ports(ipv4_collector=True)
 
     @patch("deployment.socket.getaddrinfo")
     def test_dns_must_resolve_only_to_the_configured_vps(self, lookup):

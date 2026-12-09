@@ -289,15 +289,9 @@ disable_legacy_shadowsocks() {
     systemctl disable --now "ss-server@server" 2>/dev/null || true
 }
 
-configure_xray() {
-    local config_dir="/usr/local/etc/xray"
-    local json="${config_dir}/config.json"
-
-    info "Writing Xray config..."
-    install -d -m 0755 "${config_dir}"
-
+render_xray_config() {
     # Mihomo advertises REALITY client version 1.8.2.
-    cat > "${json}" <<EOF
+    cat <<EOF
 {
   "log": {
     "loglevel": "warning"
@@ -318,7 +312,8 @@ configure_xray() {
       },
       "sniffing": {
         "enabled": true,
-        "destOverride": ["http", "tls", "quic"]
+        "destOverride": ["http", "tls", "quic"],
+        "routeOnly": true
       },
       "streamSettings": {
         "network": "tcp",
@@ -346,12 +341,49 @@ configure_xray() {
       "tag": "direct"
     },
     {
+      "protocol": "freedom",
+      "tag": "google-ipv4",
+      "streamSettings": {
+        "sockopt": {
+          "domainStrategy": "ForceIPv4"
+        }
+      }
+    },
+    {
       "protocol": "blackhole",
       "tag": "block"
     }
-  ]
+  ],
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "type": "field",
+        "domain": [
+          "full:gemini.google.com",
+          "full:geminiweb-pa.clients6.google.com",
+          "full:daily-cloudcode-pa.googleapis.com",
+          "full:cloudcode-pa.googleapis.com",
+          "full:aicode.googleapis.com",
+          "full:accounts.google.com",
+          "full:oauth2.googleapis.com",
+          "full:www.googleapis.com"
+        ],
+        "outboundTag": "google-ipv4"
+      }
+    ]
+  }
 }
 EOF
+}
+
+configure_xray() {
+    local config_dir="/usr/local/etc/xray"
+    local json="${config_dir}/config.json"
+
+    info "Writing Xray config..."
+    install -d -m 0755 "${config_dir}"
+    render_xray_config > "${json}"
     chmod 0600 "${json}"
     chown root:root "${json}"
     info "Config written to ${json}"

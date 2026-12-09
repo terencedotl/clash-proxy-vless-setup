@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import sqlite3
 import ssl
 import subprocess
 import sys
@@ -16,6 +17,7 @@ import urllib.parse
 import urllib.request
 
 from collector import read_exact
+from dashboard.constants import SOURCE_PREVIEW
 from test_collector import negotiate
 from test_xray_integration import Decoy, Echo, EchoServer, XRAY, free_port
 
@@ -25,7 +27,7 @@ class PreviewTests(unittest.TestCase):
     """Verify the isolated dashboard, node, and persisted traffic together."""
 
     def test_preview_end_to_end(self):
-        """Log in and observe traffic sent through the separate test node."""
+        """Log in and verify byte counts stay in the isolated preview source."""
         root = Path(__file__).resolve().parent
         with tempfile.TemporaryDirectory() as directory, EchoServer(("127.0.0.1", 0), Decoy) as decoy, EchoServer(("127.0.0.1", 0), Echo) as target:
             cert, key = Path(directory) / "cert.pem", Path(directory) / "key.pem"
@@ -60,16 +62,26 @@ class PreviewTests(unittest.TestCase):
                 with conn:
                     conn.sendall(b"x" * 1024)
                     self.assertEqual(read_exact(conn, 1024), b"x" * 1024)
-                time.sleep(2)
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    with sqlite3.connect(Path(directory) / "traffic.sqlite3") as db:
+                        counts = db.execute(
+                            "SELECT SUM(upload), SUM(download) FROM dashboard_trafficminute WHERE source = ? AND domain = ?",
+                            (SOURCE_PREVIEW, "localhost"),
+                        ).fetchone()
+                    if counts == (1024, 1024):
+                        break
+                    time.sleep(.1)
+                else:
+                    self.fail(f"Preview bytes were not recorded: {counts}")
                 password = (Path(directory) / "preview-login.txt").read_text().split("password: ", 1)[1].strip()
                 token = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', login).group(1)
                 data = urllib.parse.urlencode({"username": "preview", "password": password, "csrfmiddlewaretoken": token}).encode()
                 login_url = f"http://127.0.0.1:{web_port}/login/"
                 request = urllib.request.Request(login_url, data=data, headers={"Referer": login_url})
                 page = opener.open(request, timeout=5).read().decode()
-                self.assertIn("localhost", page)
-                self.assertIn("1.0\xa0KB", page)
-                self.assertIn("Collector: running", page)
+                self.assertIn("Overview", page)
+                self.assertNotIn("localhost", page)
             finally:
                 process.terminate()
                 try:
